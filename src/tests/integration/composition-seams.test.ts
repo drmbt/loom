@@ -66,12 +66,15 @@ const SRC = join(ROOT, "src");
  * `main.tsx` mounts the browser app; `app.tsx` and `app-runtime.ts` are the composition
  * root proper (named explicitly so a seam wired only for a headless caller still counts);
  * `mcp/serve.ts` is the stdio MCP server, a second product with its own composition.
+ * `tooling/render-project/render-project.ts` is `pnpm render-project` (VN162), the headless
+ * renderer of saved projects, a third.
  */
 const ENTRY_POINTS = [
   "src/main.tsx",
   "src/app/app.tsx",
   "src/app/app-runtime.ts",
   "src/mcp/serve.ts",
+  "src/tooling/render-project/render-project.ts",
 ];
 
 /**
