@@ -67,6 +67,13 @@ pnpm test:headless       # only the "headless" (node env) project
 pnpm test:e2e            # playwright, src/tests/e2e, boots dev server itself
 pnpm helper              # the local helper: stdio MCP server + loopback device bridge (was `mcp:serve`, still aliased)
 pnpm helper --devices-only  # the DEVICE door alone — OSC/laser/Vision, no MCP server (T1111)
+pnpm render-project <file.loom.json>  # headless Dawn render of a SAVED project to h264+audio (VN162); run via tools/heavy.sh
+  #   --out <file>  --width N --height N  --fps N  --from S --to S (timeline seconds, --to exclusive)
+  #   --codec h264|prores  --crf N  --audio <wav/mp3> --audio-offset S  --no-audio
+  #   --stills t1,t2,...  |  --sheet [N] --sheet-cols N --sheet-width N   (PNGs instead of a clip)
+  #   --set node.param=value (id or name, JSON value; repeatable)  --warm N (frames before --from, default 30)
+  #   --media-root <dir> (where /media/... resolves; default public/)  --strict
+  #   Timeline-locked Audio File In is analysed + muxed automatically. Video Movie File In renders its first frame only.
 pnpm deploy              # triggers the GitHub Pages workflow — only when the user explicitly asks
 ```
 

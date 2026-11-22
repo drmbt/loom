@@ -10,6 +10,7 @@ import type { RuntimeDiagnostic } from "@domain/types/diagnostics.ts";
 import type { GraphDocument, GraphNode, ProjectDocument, ProjectSettings } from "@domain/types/graph.ts";
 import type { NodeId } from "@domain/types/ids.ts";
 import { effectiveParameterSchema } from "@domain/parameters/resolve.ts";
+import { componentAddressedDefinition } from "@domain/parameters/slots.ts";
 import { pictureFileKind, pictureFileUrl, type PictureFileKind } from "@domain/media/picture-file.ts";
 import { allNodeDefinitions } from "@nodes/definitions/index.ts";
 import { createNodeRegistry, type NodeRegistryView } from "@nodes/registry/registry.ts";
@@ -67,7 +68,8 @@ export function applyOverrides(graph: GraphDocument, overrides: readonly Paramet
     const node = findNode({ ...graph, nodes }, override.node);
     if (node === undefined) throw new Error(`--set: no node "${override.node}" (an id or a name at the top of the graph).`);
     const schema = effectiveParameterSchema(registry.get(node.type), node.parameters);
-    if (schema[override.parameter] === undefined) {
+    // `tint.r`: one component of a compound parameter, stored under its own key (§V113)
+    if (schema[override.parameter] === undefined && componentAddressedDefinition(schema, override.parameter) === undefined) {
       throw new Error(`--set: ${node.label ?? node.id} (${node.type}) has no parameter "${override.parameter}". It has: ${Object.keys(schema).join(", ")}.`);
     }
     nodes[node.id] = { ...node, parameters: { ...node.parameters, [override.parameter]: override.value } } as GraphNode;

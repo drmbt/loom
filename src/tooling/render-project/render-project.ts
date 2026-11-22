@@ -185,7 +185,8 @@ export async function main(argv: readonly string[]): Promise<void> {
   const songEnd = projectPcm !== undefined && projectSound !== null && projectSound.transport.speed > 0 && projectSound.transport.trimEnd <= 0
     ? (projectPcm.duration - projectSound.transport.trimStart) / projectSound.transport.speed
     : flagPcm !== undefined ? flagPcm.duration - args.audioOffset : undefined;
-  const fromSeconds = args.from ?? (range.start * (fps / projectFps(stored))) / fps;
+  // the stored range counts frames at the PROJECT's rate, whatever --fps renders at
+  const fromSeconds = args.from ?? range.start / projectFps(stored);
   const toSeconds = args.to ?? (songEnd ?? (range.end + 1) / projectFps(stored));
   const first = Math.round(fromSeconds * fps);
   const last = Math.max(first, Math.round(toSeconds * fps) - 1);
@@ -201,8 +202,11 @@ export async function main(argv: readonly string[]): Promise<void> {
     const order = new Map<number, number[]>();
     targets.forEach((frame, index) => order.set(frame, [...(order.get(frame) ?? []), index]));
     const segments = planSegments([...order.keys()], args.warm);
-    const bar = progress(sheet === undefined ? "stills" : "sheet", segments.reduce((sum, segment) => sum + segment.count, 0));
-    for (const segment of segments) {
+    const label = sheet === undefined ? "stills" : "sheet";
+    const started = performance.now();
+    const stepped = segments.reduce((sum, segment) => sum + segment.count, 0);
+    for (const [run, segment] of segments.entries()) {
+      log(`${label}: run ${String(run + 1)}/${String(segments.length)}, frames ${String(segment.start)}–${String(segment.start + segment.count - 1)}`);
       const captureAt = segment.capture;
       await renderSegment(session, segment.start, segment.count, captureAt, async (frame, rgba) => {
         for (const index of order.get(frame) ?? []) {
@@ -214,9 +218,9 @@ export async function main(argv: readonly string[]): Promise<void> {
           }
         }
       });
-      for (let index = 0; index < segment.count; index += 1) bar.tick();
     }
-    bar.done();
+    const seconds = (performance.now() - started) / 1000;
+    log(`${label}: ${String(stepped)} frames stepped in ${seconds.toFixed(1)} s (${(stepped / seconds).toFixed(1)} fps)`);
     if (sheet !== undefined) {
       writeFileSync(out, encodePng({ width: sheet.layout.width, height: sheet.layout.height, data: sheet.data }).bytes);
       log(`sheet: ${out} (${String(targets.length)} frames: ${targets.map((frame) => timecode(frame / fps)).join(", ")})`);
