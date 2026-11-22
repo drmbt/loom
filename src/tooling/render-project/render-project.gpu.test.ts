@@ -93,6 +93,36 @@ describe("render-project on Dawn", () => {
     expect(cut02?.equals(cut05 as Buffer)).toBe(true);
   }, 120_000);
 
+  it("shows a timeline-locked movie's frame at each playhead, through its transport", async () => {
+    if (dawnError !== undefined) throw new Error(`Dawn unavailable: ${dawnError}`);
+    // one second of red, then one second of blue, at 10 fps
+    const movie = join(dir, "red-blue.mp4");
+    const made = spawnSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "color=c=red:s=16x16:r=10:d=1", "-f", "lavfi", "-i", "color=c=blue:s=16x16:r=10:d=1", "-filter_complex", "[0][1]concat=n=2:v=1:a=0", "-pix_fmt", "yuv444p", "-c:v", "libx264", "-qp", "0", movie]);
+    expect(made.status, made.stderr.toString()).toBe(0);
+    const film = (name: string, transport: Record<string, unknown>): string => {
+      const path = join(dir, `${name}.loom.json`);
+      const graph = {
+        revision: 1,
+        nodes: {
+          clip: node("clip", "movieFileIn", 0, { file: movie, playMode: "timeline", imageFit: "stretch", extend: "hold", ...transport }, "movie_clip"),
+          out: node("out", "output", 400, {}),
+        },
+        edges: { e0: { id: "e0", source: { nodeId: "clip", portId: "out" }, target: { nodeId: "out", portId: "input" } } },
+        groups: {},
+      } as unknown as GraphDocument;
+      writeFileSync(path, serializeProjectDocument(testDocument({ graph, settings: testSettings({ outputResolution: { width: 16, height: 16 }, workingFormat: "rgba8unorm", fps: 30 }) })));
+      return path;
+    };
+    const isRed = (rgba: Buffer | undefined): boolean => (rgba?.[0] as number) > 200 && (rgba?.[2] as number) < 50;
+    const isBlue = (rgba: Buffer | undefined): boolean => (rgba?.[2] as number) > 200 && (rgba?.[0] as number) < 50;
+    const [early, late] = await stills(film("film", {}), "0.5,1.5", "film");
+    expect(isRed(early)).toBe(true);
+    expect(isBlue(late)).toBe(true);
+    // the in point moves the picture: trimmed to start at 1 s, 0.5 s on the timeline is blue
+    const [trimmed] = await stills(film("film-trim", { trimStart: 1 }), "0.5", "film-trim");
+    expect(isBlue(trimmed)).toBe(true);
+  }, 120_000);
+
   it("counts absolute time from the timeline, so abstime at a still is its song time after the warm frames", async () => {
     if (dawnError !== undefined) throw new Error(`Dawn unavailable: ${dawnError}`);
     // abstime / 4 at 2 s is 0.5; warm frames before it must not shift the clock

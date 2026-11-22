@@ -10,9 +10,12 @@ import type { AudioFeatures } from "@domain/types/frame.ts";
 import { projectFps, projectRange, type ProjectSettings } from "@domain/types/graph.ts";
 import { PRE_ANALYSIS_SAMPLE_RATE } from "@/app/audio-pre-analysis.ts";
 import { parseRenderArgs, RENDER_PROJECT_USAGE, type RenderArgs } from "./args.ts";
-import { analyseSound, projectSoundOf, writeOffsetSoundtrack, writeProjectSoundtrack, type AnalysedSound } from "./audio.ts";
-import { decodePicture, decodeSound, openEncoder, type DecodedSound } from "./ffmpeg.ts";
+import { analyseSound, projectSoundOf, staticValue, writeOffsetSoundtrack, writeProjectSoundtrack, type AnalysedSound } from "./audio.ts";
+import { decodePicture, decodeSound, openEncoder, type DecodedSound, type PictureFit } from "./ffmpeg.ts";
 import { applyOverrides, CHECKOUT_ROOT, loadRenderProject, preparePlan, resolveMediaPath, type PreparedPlan } from "./project.ts";
+import { movieFeed, probeMovie, type MovieFacts } from "./movie.ts";
+import { mediaTransportFrom, type MediaTransportValues } from "@domain/media/transport.ts";
+import type { NodeId } from "@domain/types/ids.ts";
 import { createContactSheet, sheetFrames, sheetLayout } from "./sheet.ts";
 import { planSegments } from "./segments.ts";
 
@@ -75,12 +78,29 @@ interface Session {
   readonly space: ColorSpace;
   readonly pictures: Record<string, (size: readonly [number, number]) => Uint8Array>;
   readonly hearing: AnalysedSound | null;
+  readonly movies: readonly MovieSource[];
+}
+
+/** A timeline-locked video, fed per frame (VN162's harness `movies` feed). */
+interface MovieSource {
+  readonly nodeId: string;
+  readonly path: string;
+  readonly fit: PictureFit;
+  readonly transport: MediaTransportValues;
+  readonly facts: MovieFacts;
 }
 
 /** Renders timeline frames `[start, start + count)` and hands each captured one over, converted to display RGBA8. */
 async function renderSegment(session: Session, start: number, count: number, captureAbsolute: readonly number[], onFrame: (frame: number, rgba: Uint8Array) => Promise<void>): Promise<void> {
   const { hearing, fps } = session;
   const audio = hearing === null ? undefined : (index: number): AudioFeatures | null => hearing.at((start + index) / fps);
+  const feeds: { close(): void }[] = [];
+  const movies = Object.fromEntries(session.movies.map((movie) => [movie.nodeId, (size: readonly [number, number]) => {
+    const feed = movieFeed(movie.path, size, movie.fit, movie.transport, movie.facts, (index) => (start + index) / fps);
+    feeds.push(feed);
+    return feed;
+  }]));
+  try {
   const result = await renderHeadless({
     host: nodeGpuHost(),
     graph: session.graph,
@@ -95,6 +115,7 @@ async function renderSegment(session: Session, start: number, count: number, cap
     strict: session.args.strict,
     ...(audio === undefined ? {} : { audio }),
     pictures: session.pictures,
+    movies,
     onCapture: async (frame: RenderedFrame) => {
       const rgba = toRgba8At(
         { width: frame.width, height: frame.height, format: frame.format, bytes: frame.bytes, rowStride: frame.bytes.length / frame.height },
@@ -111,6 +132,9 @@ async function renderSegment(session: Session, start: number, count: number, cap
   if (retained > 0) log(`findings: ${String(retained)} retained payload(s) no frame reads (parameter.retained)`);
   const warnings = [...new Set(result.findings.filter((found) => !found.retained && found.diagnostic.severity !== "info").map((found) => `${found.frame === null ? "" : `frame ${String(start + found.frame)}: `}${line(found.diagnostic)}`))];
   if (warnings.length > 0) log(`findings:\n  ${warnings.slice(0, 12).join("\n  ")}${warnings.length > 12 ? `\n  … and ${String(warnings.length - 12)} more` : ""}`);
+  } finally {
+    for (const feed of feeds) feed.close();
+  }
 }
 
 function defaultOut(args: RenderArgs, from: number, to: number): string {
@@ -148,14 +172,21 @@ export async function main(argv: readonly string[]): Promise<void> {
 
   // Pictures: decoded once each, at the texture size the plan holds.
   const pictures: Record<string, (size: readonly [number, number]) => Uint8Array> = {};
+  const movies: MovieSource[] = [];
   for (const media of prepared.media) {
     const path = resolveMediaPath(media.url, mediaRoot, projectDir);
-    if (media.kind === "video") log(`media: ${media.name} is a video; it renders its FIRST FRAME (per-frame movie decoding is not wired into the harness yet).`);
     if (media.kind === "hdr") throw new Error(`media: ${media.name} is an HDR picture (${media.url}); the render CLI decodes 8-bit pictures only.`);
     const sameAspect = media.target === undefined || Math.abs(media.target[0] * media.size[1] - media.target[1] * media.size[0]) <= Math.max(media.size[0], media.size[1]);
     const fit = media.fit === "stretch" || !sameAspect ? "stretch" : media.fit;
     if (fit !== media.fit) log(`media: ${media.name}'s texture is not its output's shape, so its ${media.fit} renders stretched.`);
-    pictures[media.nodeId] = (size) => decodePicture(path, size[0], size[1], fit);
+    if (media.kind !== "video") {
+      pictures[media.nodeId] = (size) => decodePicture(path, size[0], size[1], fit);
+      continue;
+    }
+    const node = prepared.flattened.graph.nodes[media.nodeId as NodeId];
+    const transport = mediaTransportFrom((key) => (node === undefined ? undefined : staticValue(node, key)));
+    if (transport.playMode !== "timeline") log(`media: ${media.name} is Free Run; a render reads it Locked to Timeline, which playback matches only while the free-run playhead does.`);
+    movies.push({ nodeId: media.nodeId, path, fit, transport: { ...transport, playMode: "timeline" }, facts: probeMovie(path) });
   }
 
   // Sound: the project's timeline-locked Audio File In, else --audio.
@@ -191,7 +222,7 @@ export async function main(argv: readonly string[]): Promise<void> {
   const first = Math.round(fromSeconds * fps);
   const last = Math.max(first, Math.round(toSeconds * fps) - 1);
 
-  const session: Session = { args, project, settings, graph, prepared, fps, width, height, space, pictures, hearing };
+  const session: Session = { args, project, settings, graph, prepared, fps, width, height, space, pictures, hearing, movies };
   const out = resolve(args.out ?? defaultOut(args, fromSeconds, toSeconds));
   mkdirSync(dirname(out), { recursive: true });
   log(`render-project: ${project.path}\n  ${String(width)}×${String(height)} @ ${String(fps)} fps, output "${prepared.outputNodeId}" (${space}), ${String(prepared.media.length)} picture(s), warm ${String(args.warm)}`);
