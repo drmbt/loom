@@ -93,6 +93,14 @@ describe("render-project on Dawn", () => {
     expect(cut02?.equals(cut05 as Buffer)).toBe(true);
   }, 120_000);
 
+  it("counts absolute time from the timeline, so abstime at a still is its song time after the warm frames", async () => {
+    if (dawnError !== undefined) throw new Error(`Dawn unavailable: ${dawnError}`);
+    // abstime / 4 at 2 s is 0.5; warm frames before it must not shift the clock
+    const [at2] = await stills(project("abstime", expressionSlot("abstime / 4", 0.9)), "2", "abstime", ["--warm", "15"]);
+    const [static05] = await stills(project("abstime-static", 0.5), "0", "abstime-static");
+    expect(at2?.equals(static05 as Buffer)).toBe(true);
+  }, 120_000);
+
   it("hears a timeline-locked Audio File In from its file, frame by frame", async () => {
     if (dawnError !== undefined) throw new Error(`Dawn unavailable: ${dawnError}`);
     const tone = spawnSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo:d=1", "-f", "lavfi", "-i", "sine=f=440:r=48000:d=1", "-filter_complex", "[1]volume=0.8,aformat=channel_layouts=stereo[t];[0][t]concat=n=2:v=0:a=1", SONG]);
