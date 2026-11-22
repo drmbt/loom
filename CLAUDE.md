@@ -73,7 +73,7 @@ pnpm render-project <file.loom.json>  # headless Dawn render of a SAVED project 
   #   --stills t1,t2,...  |  --sheet [N] --sheet-cols N --sheet-width N   (PNGs instead of a clip)
   #   --set node.param=value (id or name, JSON value; repeatable)  --warm N (frames before --from, default 30)
   #   --media-root <dir> (where /media/... resolves; default public/)  --strict
-  #   Timeline-locked Audio File In is analysed + muxed automatically. Video Movie File In renders its first frame only.
+  #   Timeline-locked Audio File In is analysed + muxed, and Movie File In videos are decoded per frame, automatically.
 pnpm deploy              # triggers the GitHub Pages workflow — only when the user explicitly asks
 ```
 
