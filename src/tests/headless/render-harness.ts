@@ -253,12 +253,25 @@ export interface HeadlessRenderRequest {
    */
   readonly pictures?: Readonly<Record<string, (size: readonly [number, number]) => Uint8Array>>;
   /**
+   * VN162 — MOVING PICTURES for Movie File In nodes, by node id: given the texture's size, a
+   * feed whose `frame(index)` returns the RGBA8 bytes (row-major, top row first) the node shows
+   * on render frame `index` (0-based within this render). Awaited BEFORE that frame is stepped,
+   * so a decoder in another process can deliver it; a frame is uploaded only when the feed
+   * returns a different array than the frame before, as a held video frame is not re-uploaded.
+   */
+  readonly movies?: Readonly<Record<string, (size: readonly [number, number]) => MovieFeed>>;
+  /**
    * T1354b — STREAM captured frames instead of returning them. Each captured frame is handed
    * here (awaited, so a consumer can back-pressure, e.g. an encoder pipe) and NOT retained,
    * so a thirty-second clip does not hold a gigabyte of readbacks. `frames` in the result is
    * then empty.
    */
   readonly onCapture?: (frame: RenderedFrame) => void | Promise<void>;
+}
+
+/** VN162: see `HeadlessRenderRequest.movies`. */
+export interface MovieFeed {
+  frame(index: number): Uint8Array | Promise<Uint8Array>;
 }
 
 export interface HarnessControl {
@@ -1113,6 +1126,24 @@ export async function renderHeadless(unmeasured: HeadlessRenderRequest): Promise
       registeredSources.add(`media:${nodeId}`);
       backend.registerMediaSource(`media:${nodeId}`, { currentFrame: () => ({ frameId: 1, bytes }) });
     }
+    // VN162: moving pictures. Each feed's bytes for the frame about to be stepped are fetched
+    // in the loop below; the source hands the backend the latest, with a new id when they change.
+    const movieFrames: { readonly feed: MovieFeed; bytes: Uint8Array | undefined; frameId: number }[] = [];
+    for (const [nodeId, feedFor] of Object.entries(request.movies ?? {})) {
+      const resource = plan.resources.find((entry) => (entry as { sourceId?: string }).sourceId === `media:${nodeId}`) as { size?: readonly [number, number] } | undefined;
+      if (resource?.size === undefined) throw new Error(`movies: "${nodeId}" has no media texture in the plan (is it a Movie File In?).`);
+      const size = resource.size;
+      const movie = { feed: feedFor(size), bytes: undefined as Uint8Array | undefined, frameId: 0 };
+      movieFrames.push(movie);
+      registeredSources.add(`media:${nodeId}`);
+      backend.registerMediaSource(`media:${nodeId}`, {
+        currentFrame: () => {
+          if (movie.bytes === undefined) return undefined;
+          if (movie.bytes.length !== size[0] * size[1] * 4) throw new Error(`movies: "${nodeId}" returned ${String(movie.bytes.length)} bytes for a ${String(size[0])}×${String(size[1])} RGBA8 texture.`);
+          return { frameId: movie.frameId, bytes: movie.bytes };
+        },
+      });
+    }
     // T1353b: the mesh feed — one static frame per source, prepared the loader's way.
     for (const [nodeId, glb] of Object.entries(request.meshes ?? {})) {
       const node = logicalGraph.nodes[nodeId as keyof typeof logicalGraph.nodes];
@@ -1379,6 +1410,13 @@ export async function renderHeadless(unmeasured: HeadlessRenderRequest): Promise
       await breathe();
       steppingFrame = index;
       frameNow = index;
+      for (const movie of movieFrames) {
+        const bytes = await movie.feed.frame(index);
+        if (bytes !== movie.bytes) {
+          movie.bytes = bytes;
+          movie.frameId += 1;
+        }
+      }
       // T661: the pointer for THIS frame is set before the step that reads it, and
       // what gets recorded is the state the engine actually read — the audio seam's
       // record-what-crossed contract, pointer edition.
