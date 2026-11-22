@@ -29,6 +29,7 @@
     "test:first-import": "vitest run src/tests/guardrails/first-import.test.ts src/tests/guardrails/first-import-all.test.ts",
     "test:headless": "vitest run --project headless",
     "test:e2e": "playwright test --pass-with-no-tests",
+    "render-project": "node --import ./src/tooling/alias-hooks.ts ./src/tooling/render-project/render-project.ts",
     "helper": "node --import ./src/tooling/alias-hooks.ts ./src/mcp/serve.ts",
     "mcp:serve": "node --import ./src/tooling/alias-hooks.ts ./src/mcp/serve.ts"
   },
